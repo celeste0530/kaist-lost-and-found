@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import type { Map as LeafletMap } from "leaflet";
+import type { LatLngExpression, Map as LeafletMap } from "leaflet";
 import { MapContainer, Rectangle } from "react-leaflet";
 import type { Item } from "../types";
 import { KAIST_CENTER } from "../util";
 import BaseTiles from "./BaseTiles";
 import ItemMarkers from "./ItemMarkers";
+
 
 const clampLng = (n: number) => Math.min(180, Math.max(-180, n));
 const clampLat = (n: number) => Math.min(90, Math.max(-90, n));
@@ -51,6 +52,8 @@ export default function AreaFilterMap({
   const [open, setOpen] = useState(true);
   const [map, setMap] = useState<LeafletMap | null>(null);
   const [zoom, setZoom] = useState(INITIAL_ZOOM);
+  // Hiding the map destroys it, so its view is remembered here and used again when it is shown.
+  const [view, setView] = useState<{ center: LatLngExpression; zoom: number }>({ center: KAIST_CENTER, zoom: INITIAL_ZOOM });
   const rect = parseBbox(value);
 
   // Keep the slider in step when the zoom changes any other way (wheel, pinch, +/- buttons).
@@ -63,6 +66,11 @@ export default function AreaFilterMap({
       map.off("zoom", sync);
     };
   }, [map]);
+
+  const toggleMap = () => {
+    if (open && map) setView({ center: map.getCenter(), zoom: map.getZoom() }); // remember before it is removed
+    setOpen(!open);
+  };
 
   const useVisibleArea = () => {
     if (!map) return;
@@ -77,7 +85,7 @@ export default function AreaFilterMap({
   return (
     <div className="area-filter">
       <div className="row">
-        <button type="button" onClick={() => setOpen((o) => !o)}>
+        <button type="button" onClick={toggleMap}>
           {open ? "Hide map" : "Show map"}
         </button>
         {value && (
@@ -92,8 +100,8 @@ export default function AreaFilterMap({
       {open && (
         <>
           <MapContainer
-            center={KAIST_CENTER}
-            zoom={INITIAL_ZOOM}
+            center={view.center}
+            zoom={view.zoom}
             minZoom={MIN_ZOOM}
             maxZoom={MAX_ZOOM}
             zoomSnap={ZOOM_STEP}

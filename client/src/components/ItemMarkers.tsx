@@ -46,12 +46,20 @@ export default function ItemMarkers({ items, activeIds = null }: { items: Item[]
               <ul className="popup-list">
                 {group.map((item) => (
                   <li key={item.id}>
-                    <Link to={`/items/${item.id}`}>{item.name}</Link>
-                    <br />
-                    <span className="muted">
-                      {item.category} · found {item.foundDate} · stored at{" "}
-                      <Link to={`/centers/${item.centerId}`}>{item.centerName}</Link>
-                    </span>
+                    <div className="popup-item-text">
+                      <Link to={`/items/${item.id}`}>{item.name}</Link>
+                      <br />
+                      <span className="muted">
+                        {item.category} · found {item.foundDate} · stored at{" "}
+                        <Link to={`/centers/${item.centerId}`}>{item.centerName}</Link>
+                      </span>
+                    </div>
+                    {/* fixed size (also in CSS) so the popup does not change size when the photo finishes loading */}
+                    {item.imageUrl ? (
+                      <img className="popup-thumb" src={`/uploads/${item.imageUrl}`} alt={item.name} width={64} height={64} loading="lazy" />
+                    ) : (
+                      <div className="popup-thumb no-image">Image is not available</div>
+                    )}
                   </li>
                 ))}
               </ul>

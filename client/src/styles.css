@@ -44,8 +44,13 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .card-head h1, .card-head h3 { margin: 0; }
 .item-card { display: flex; gap: 12px; align-items: flex-start; }
-.thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; flex: none; }
+.item-card-text { flex: 1; min-width: 0; }
+.thumb { width: 96px; height: 96px; object-fit: cover; border-radius: 6px; flex: none; margin-left: auto; }
 .actions { margin-top: 10px; }
+.detail-head { display: block; }
+.item-image-top { float: right; width: 240px; max-width: 40%; max-height: 240px; margin: 0 0 12px 16px; object-fit: contain; border-radius: 8px; background: #f4f4f4; }
+.no-image { display: flex; align-items: center; justify-content: center; text-align: center; box-sizing: border-box; padding: 8px; background: #f1f3f5; border: 1px dashed #ced4da; color: #868e96; font-size: 0.8rem; }
+.item-image-top.no-image { height: 160px; }
 .item-image { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; margin: 8px 0; }
 
 .map { height: 70vh; border-radius: 8px; }
@@ -53,6 +58,10 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 .marker-count { background: transparent; border: none; box-shadow: none; color: #fff; font-weight: 700; padding: 0; }
 .leaflet-tooltip.marker-count::before { display: none; }
 .marker-count.marker-count-faded { color: #555; }
+.popup-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.popup-item-text { min-width: 150px; }
+.popup-thumb { width: 64px; height: 64px; flex: none; object-fit: cover; border-radius: 6px; }
+.popup-thumb.no-image { font-size: 0.65rem; padding: 4px; line-height: 1.25; }
 .popup-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
 
 /* minmax(0, 1fr): the column may shrink below the width of its widest child (file input, map), so forms never overflow a phone screen. */
@@ -92,6 +101,8 @@ dd { margin: 2px 0 0; }
   .map-small { height: 240px; }
   .form, .form-wide { max-width: none; }
   .filter-grid { grid-template-columns: 1fr 1fr; }
-  .item-card .thumb { width: 56px; height: 56px; }
+  .item-card .thumb { width: 64px; height: 64px; }
+  .detail-head { display: flex; flex-direction: column-reverse; } /* title first, photo below it */
+  .item-image-top { float: none; width: 100%; max-width: 100%; max-height: 240px; margin: 0 0 12px; }
   button, .button, input, select { min-height: 40px; } /* easier to tap */
 }

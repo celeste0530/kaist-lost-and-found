@@ -38,18 +38,25 @@ export default function ItemDetails() {
 
   return (
     <section>
-      <div className="card-head">
-        <h1>{item.name}</h1>
-        <StatusBadge status={item.status} />
+      <div className="detail-head">
+        {/* The photo comes first in the markup so it can float to the top right: the text below keeps its place. */}
+        {item.imageUrl ? (
+          <img className="item-image-top" src={`/uploads/${item.imageUrl}`} alt={item.name} />
+        ) : (
+          <div className="item-image-top no-image">image가 준비중입니다</div>
+        )}
+        <div className="card-head">
+          <h1>{item.name}</h1>
+          <StatusBadge status={item.status} />
+        </div>
+        {canEdit && (
+          <p>
+            <Link to={`/staff/items/${item.id}/edit`} className="button">
+              Edit this item
+            </Link>
+          </p>
+        )}
       </div>
-      {canEdit && (
-        <p>
-          <Link to={`/staff/items/${item.id}/edit`} className="button">
-            Edit this item
-          </Link>
-        </p>
-      )}
-      {item.imageUrl && <img className="item-image" src={`/uploads/${item.imageUrl}`} alt={item.name} />}
       <dl>
         <dt>Category</dt>
         <dd>{item.category}</dd>

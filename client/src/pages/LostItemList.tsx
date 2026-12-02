@@ -165,8 +165,7 @@ export default function LostItemList() {
       <ul className="cards">
         {items.map((item) => (
           <li key={item.id} className="card item-card">
-            {item.imageUrl && <img className="thumb" src={`/uploads/${item.imageUrl}`} alt="" loading="lazy" />}
-            <div>
+            <div className="item-card-text">
               <h3>
                 <Link to={`/items/${item.id}`}>{item.name}</Link>
               </h3>
@@ -174,6 +173,11 @@ export default function LostItemList() {
                 {item.category} · found {item.foundDate} · stored at <Link to={`/centers/${item.centerId}`}>{item.centerName}</Link>
               </div>
             </div>
+            {item.imageUrl ? (
+              <img className="thumb" src={`/uploads/${item.imageUrl}`} alt="" loading="lazy" />
+            ) : (
+              <div className="thumb no-image">Image is not available</div>
+            )}
           </li>
         ))}
       </ul>

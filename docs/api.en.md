@@ -85,8 +85,7 @@ Checks that the server is running.
 | Failure | Message |
 |---------|---------|
 | 400 | `Enter a valid email address and password.` |
-| 401 | `Incorrect email or password.` (same message for an unknown email and a wrong password) |
-| 403 | `This account has been deactivated.` Only returned when the password is correct, so the account state is not revealed to someone who does not know it |
+| 401 | `Incorrect email or password.` (same message for an unknown email, a deleted account and a wrong password) |
 
 ### `POST /api/auth/logout` — Public
 
@@ -94,7 +93,7 @@ Clears the cookie. **204** (no body)
 
 ### `GET /api/auth/me` — Staff
 
-The currently logged-in user, in the same format as the login response. **401** when not logged in, or when the account has been deactivated since logging in.
+The currently logged-in user, in the same format as the login response. **401** when not logged in, or when the account has been deleted since logging in.
 
 - `role`: `"Staff"` or `"Administrator"`
 - `centerId`: the staff member's assigned center. May be `null` for administrators.
@@ -269,7 +268,7 @@ const item = await api("/items", { method: "POST", body: form }); // api() leave
 | Failure | When |
 |---------|------|
 | 400 | Invalid input, e.g. `name: String must contain at least 1 character(s)`, `foundDate: Found date cannot be in the future`, `foundDate: Invalid date`; or a rejected image: `image: Only JPG or PNG images are allowed.`, `image: Image must be 10 MB or smaller.` |
-| 401 | Not logged in |
+| 401 | Not logged in, or the account was deleted while the request was being processed: `Your account has been deleted. Log in with another account.` |
 | 403 | Logged in as an administrator (no assigned center): `Only staff assigned to a center can register items.` |
 | 409 | The staff member's assigned center has been deleted: `Your assigned center has been deleted. Ask an administrator to reassign you.` |
 
@@ -334,7 +333,7 @@ const item = await api(`/items/${id}/return`, { method: "POST" });
 
 | Failure | When |
 |---------|------|
-| 401 | Not logged in |
+| 401 | Not logged in, or the account was deleted while the request was being processed: `Your account has been deleted. Log in with another account.` |
 | 403 | A staff member tries to mark an item stored at another center: `You can only change items stored at your center.` |
 | 404 | No item with this id, or `:id` is not a positive integer: `Item not found.` |
 | 409 | The item is not `Available` (e.g. already returned): `Only Available items can be marked Returned.` |
@@ -360,7 +359,7 @@ const item = await api(`/items/${id}/dispose`, { method: "POST" }); // or `/item
 
 | Failure | When |
 |---------|------|
-| 401 | Not logged in |
+| 401 | Not logged in, or the account was deleted while the request was being processed: `Your account has been deleted. Log in with another account.` |
 | 403 | A staff member tries to change an item stored at another center: `You can only change items stored at your center.` |
 | 404 | No item with this id, or `:id` is not a positive integer: `Item not found.` |
 | 409 | The item is not `Available`: `Only Available items can be marked Removed.` / `Only Available items can be marked Disposed.` |
@@ -373,10 +372,10 @@ All staff APIs are **Admin** only, so staff members cannot change their own assi
 
 ### Staff object
 
-The login response fields plus `deactivatedAt`. The password hash is never included (SRS 3.1).
+The same fields as the login response. The password hash is never included (SRS 3.1).
 
 ```json
-{ "id": 2, "email": "kim@example.com", "displayName": "Kim Minsu", "role": "Staff", "centerId": 3, "deactivatedAt": null }
+{ "id": 2, "email": "kim@example.com", "displayName": "Kim Minsu", "role": "Staff", "centerId": 3 }
 ```
 
 | Field | Type | Rules |
@@ -387,11 +386,9 @@ The login response fields plus `deactivatedAt`. The password hash is never inclu
 | `displayName` | string | 1–100 characters after trimming |
 | `role` | `"Staff"` \| `"Administrator"` | **Response only.** Accounts created through this API are always `Staff` |
 | `centerId` | number \| null | Assigned center. Required for `Staff` and must be an active (not deleted) center. `null` for administrators |
-| `deactivatedAt` | string \| null | **Response only.** `null` for an active account; otherwise when it was deactivated (`"YYYY-MM-DD HH:MM:SS"`, KST) |
 
 - The password length rule (8–72) is not defined by the SRS: the minimum matches the `create-admin` script, and 72 is bcrypt's input limit.
 - Administrator accounts are created with `npm run create-admin` (see README), not through this API.
-- Staff accounts are never deleted, only deactivated (see below): items and status history keep referring to the account.
 
 ### `GET /api/staff` — Admin
 
@@ -438,23 +435,22 @@ Renames a staff member, moves them to another active center, and optionally rese
 | 401 / 403 | Not logged in / not an administrator |
 | 404 | No `Staff` account with this id (including administrator accounts), or `:id` is not a positive integer |
 
-### `POST /api/staff/:id/deactivate`, `POST /api/staff/:id/activate` — Admin
+### `DELETE /api/staff/:id` — Admin
 
-Deactivates or reactivates a `Staff` account. No request body. Administrator accounts cannot be changed (404).
+Deletes a `Staff` account. No request body. Administrator accounts cannot be deleted (404). A deletion cannot be undone.
 
-- A deactivated account cannot log in (`POST /api/auth/login` returns 403), and an existing login stops working on its next request (it is treated as not logged in, 401).
-- The account row is kept, so the items it registered and the status history it wrote stay intact. A deactivated account can still be edited with `PUT /api/staff/:id`, and its email cannot be reused for a new account.
-- `activate` reverses a deactivation; the account can log in again with its current password.
-- Deactivating is a soft delete, like deleting a center (`deactivated_at` in `staff_user`). This column is not in the SRS 3.3 table: staff rows cannot be deleted because other tables refer to them.
+- The account can no longer log in (`POST /api/auth/login` returns 401, the same as an unknown email), and an existing login stops working on its next request (it is treated as not logged in, 401).
+- The items and status history the account recorded are **kept**. Their `registered_by`, `returned_by` and `changed_by` columns in the database become `NULL` (`ON DELETE SET NULL`), so they no longer show who recorded them.
+- If the staff member is registering or changing an item at that moment, the deletion waits until that request has finished, so its record is kept as well.
+- The email can be used for a new account afterwards. The new account gets a new `id` and does not take over the old records.
 
 ```js
-const staff = await api(`/staff/${id}/deactivate`, { method: "POST" }); // or `/staff/${id}/activate`
+await api(`/staff/${id}`, { method: "DELETE" });
 ```
 
-**200** + the updated `Staff` (`deactivatedAt` set, or back to `null`)
+**204** (no body)
 
 | Failure | When |
 |---------|------|
 | 401 / 403 | Not logged in / not an administrator |
-| 404 | No `Staff` account with this id (including administrator accounts), or `:id` is not a positive integer: `Staff account not found.` |
-| 409 | Already in that state: `This staff account is already deactivated.` / `This staff account is already active.` |
+| 404 | No `Staff` account with this id (including administrator accounts and accounts already deleted), or `:id` is not a positive integer: `Staff account not found.` |

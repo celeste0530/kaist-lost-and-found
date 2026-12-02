@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../../api";
 import type { Center, StaffAccount } from "../../types";
 
-// FR-10: administrators create staff accounts, assign each one to a center, and deactivate them.
+// FR-10: administrators create staff accounts, assign each one to a center, and delete them.
 // Only administrators see this page, so staff cannot change their own center.
 
 type Draft = { email: string; password: string; displayName: string; centerId: string };
@@ -113,13 +113,19 @@ export default function StaffPanel() {
     }
   };
 
-  const setActive = async (s: StaffAccount, active: boolean) => {
-    if (!active && !window.confirm(`Deactivate ${s.email}?\n\nThis person can no longer log in. Their records are kept.`)) return;
+  const remove = async (s: StaffAccount) => {
+    const ok = window.confirm(
+      `Delete ${s.email}?\n\n` +
+        "This person can no longer log in, and the account cannot be restored. " +
+        "The items and history they recorded are kept, but will no longer show who recorded them.",
+    );
+    if (!ok) return;
     setError("");
     setNotice("");
+    if (editing?.id === s.id) setEditing(null);
     try {
-      await api<StaffAccount>(`/staff/${s.id}/${active ? "activate" : "deactivate"}`, { method: "POST" });
-      setNotice(`Account ${s.email} was ${active ? "reactivated" : "deactivated"}.`);
+      await api<void>(`/staff/${s.id}`, { method: "DELETE" });
+      setNotice(`Account ${s.email} was deleted.`);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -199,7 +205,6 @@ export default function StaffPanel() {
               <th>Email</th>
               <th>Role</th>
               <th>Center</th>
-              <th>Status</th>
               <th />
             </tr>
           </thead>
@@ -210,16 +215,11 @@ export default function StaffPanel() {
                 <td>{s.email}</td>
                 <td>{s.role}</td>
                 <td>{centerName(s.centerId)}</td>
-                <td>{s.deactivatedAt ? <span className="badge badge-removed">Deactivated</span> : <span className="badge badge-available">Active</span>}</td>
                 <td className="actions">
                   {s.role === "Staff" && (
                     <>
                       <button onClick={() => startEdit(s)}>Edit</button>{" "}
-                      {s.deactivatedAt ? (
-                        <button onClick={() => void setActive(s, true)}>Reactivate</button>
-                      ) : (
-                        <button onClick={() => void setActive(s, false)}>Deactivate</button>
-                      )}
+                      <button onClick={() => void remove(s)}>Delete</button>
                     </>
                   )}
                 </td>

@@ -3,7 +3,7 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { z } from "zod";
 import { CATEGORIES, ITEM_STATUSES } from "../constants";
 import { pool } from "../db";
-import { requireAuth } from "../middleware/auth";
+import { ACCOUNT_DELETED, lockCurrentUser, requireAuth } from "../middleware/auth";
 import { removeUpload, uploadImage } from "../middleware/upload";
 import { parseBody, parseId } from "../utils";
 
@@ -161,6 +161,11 @@ router.post("/", requireAuth, uploadImage, async (req, res) => {
     let committed = false;
     try {
       await conn.beginTransaction();
+      // FR-10: the account may have been deleted since this request started (lockCurrentUser).
+      if (!(await lockCurrentUser(conn, user.id))) {
+        res.status(401).json(ACCOUNT_DELETED);
+        return;
+      }
       // FR-02: a deleted center no longer takes new items, so insert only while the center is active.
       const [result] = await conn.query<ResultSetHeader>(
         `INSERT INTO item (center_id, registered_by, name, category, found_date, found_location, description, image, status)
@@ -282,6 +287,12 @@ const changeStatus =
     let committed = false;
     try {
       await conn.beginTransaction();
+      // FR-10: the account may have been deleted since this request started (lockCurrentUser).
+      // Locked before the item, the same order as registration, so the two cannot deadlock.
+      if (!(await lockCurrentUser(conn, user.id))) {
+        res.status(401).json(ACCOUNT_DELETED);
+        return;
+      }
       // FOR UPDATE: two staff members marking the same item at the same time cannot both succeed (3.4.1).
       const [rows] = await conn.query<RowDataPacket[]>(
         "SELECT center_id, status FROM item WHERE item_id = ? FOR UPDATE",

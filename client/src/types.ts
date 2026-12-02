@@ -49,7 +49,5 @@ export interface StaffUser {
   centerId: number | null;
 }
 
-// Row of GET /api/staff (administrators only): the login fields plus the deactivation time.
-export interface StaffAccount extends StaffUser {
-  deactivatedAt: string | null; // null = active
-}
+// Row of GET /api/staff (administrators only): the same fields as the logged-in user.
+export type StaffAccount = StaffUser;

@@ -30,9 +30,8 @@ CREATE TABLE staff_user (
   -- Required for role 'Staff' (FR-10), NULL allowed for 'Administrator'.
   -- This rule is enforced in the application (server), not with a CHECK constraint.
   center_id     INT          NULL,
-  -- FR-10: deactivating an account is a soft delete. Items and status history keep referring to the row,
-  -- so it cannot be deleted; a deactivated account cannot log in. NULL = active.
-  deactivated_at DATETIME    NULL,
+  -- FR-10: an administrator can delete a Staff account. The row is really deleted; the items and status
+  -- history it wrote are kept, and their staff columns become NULL (ON DELETE SET NULL below).
   PRIMARY KEY (user_id),
   UNIQUE KEY uq_staff_user_email (email),
   CONSTRAINT fk_staff_user_center FOREIGN KEY (center_id) REFERENCES center (center_id)
@@ -41,7 +40,10 @@ CREATE TABLE staff_user (
 CREATE TABLE item (
   item_id           INT          NOT NULL AUTO_INCREMENT,
   center_id         INT          NOT NULL,   -- storage center (FK). Never changes when staff are reassigned (FR-10).
-  registered_by     INT          NOT NULL,
+  -- Staff columns are NULL only when that staff account has been deleted (FR-10). A new item must name
+  -- who registered it, and an item marked Returned must name who returned it: see the triggers below.
+  -- Queries that show staff names must use LEFT JOIN staff_user, or items of deleted staff disappear.
+  registered_by     INT          NULL,
   returned_by       INT          NULL,
   name              VARCHAR(255) NOT NULL,
   category          ENUM('Electronics', 'Wallet/Card', 'Clothing', 'Bag', 'Stationery', 'Umbrella', 'Other') NOT NULL,
@@ -57,8 +59,8 @@ CREATE TABLE item (
   KEY idx_item_center (center_id),
   KEY idx_item_category (category),
   CONSTRAINT fk_item_center        FOREIGN KEY (center_id)     REFERENCES center (center_id),
-  CONSTRAINT fk_item_registered_by FOREIGN KEY (registered_by) REFERENCES staff_user (user_id),
-  CONSTRAINT fk_item_returned_by   FOREIGN KEY (returned_by)   REFERENCES staff_user (user_id)
+  CONSTRAINT fk_item_registered_by FOREIGN KEY (registered_by) REFERENCES staff_user (user_id) ON DELETE SET NULL,
+  CONSTRAINT fk_item_returned_by   FOREIGN KEY (returned_by)   REFERENCES staff_user (user_id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Status history (SRS 2.1.4, FR-09). Not in the 3.3 table. One row per change; from_status is NULL on registration.
@@ -72,10 +74,47 @@ CREATE TABLE item_status_history (
   item_id     INT      NOT NULL,
   from_status ENUM('Available', 'Returned', 'Removed', 'Disposed') NULL,
   to_status   ENUM('Available', 'Returned', 'Removed', 'Disposed') NOT NULL,
-  changed_by  INT      NOT NULL,
+  changed_by  INT      NULL,     -- NULL only after that staff account was deleted (see item.registered_by)
   changed_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (history_id),
   KEY idx_history_item (item_id, changed_at),
   CONSTRAINT fk_history_item FOREIGN KEY (item_id)    REFERENCES item (item_id),
-  CONSTRAINT fk_history_user FOREIGN KEY (changed_by) REFERENCES staff_user (user_id)
+  CONSTRAINT fk_history_user FOREIGN KEY (changed_by) REFERENCES staff_user (user_id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The staff columns above allow NULL so that deleting a staff account can clear them. These triggers keep
+-- NULL out of NEW records: the database rejects a new item, a status change to Returned, or a history row
+-- that does not name the staff user. The ON DELETE SET NULL updates do not fire triggers (MySQL never runs
+-- triggers for foreign key actions), so deleting an account still works.
+-- DELIMITER is a mysql command-line client command (used by the Docker init script); the API tests remove
+-- it before sending this file (server/test/helpers.ts).
+DELIMITER $$
+
+CREATE TRIGGER trg_item_staff_on_insert BEFORE INSERT ON item
+FOR EACH ROW
+BEGIN
+  IF NEW.registered_by IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'item.registered_by is required for a new item';
+  END IF;
+  IF NEW.status = 'Returned' AND NEW.returned_by IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'item.returned_by is required for a Returned item';
+  END IF;
+END$$
+
+CREATE TRIGGER trg_item_staff_on_update BEFORE UPDATE ON item
+FOR EACH ROW
+BEGIN
+  IF NEW.status = 'Returned' AND OLD.status <> 'Returned' AND NEW.returned_by IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'item.returned_by is required when an item is marked Returned';
+  END IF;
+END$$
+
+CREATE TRIGGER trg_history_staff_on_insert BEFORE INSERT ON item_status_history
+FOR EACH ROW
+BEGIN
+  IF NEW.changed_by IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'item_status_history.changed_by is required for a new history row';
+  END IF;
+END$$
+
+DELIMITER ;

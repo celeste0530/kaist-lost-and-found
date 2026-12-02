@@ -18,7 +18,7 @@ describe("FR-10 staff accounts", () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.length, 5);
     for (const s of res.body) {
-      assert.deepEqual(Object.keys(s).sort(), ["centerId", "deactivatedAt", "displayName", "email", "id", "role"]);
+      assert.deepEqual(Object.keys(s).sort(), ["centerId", "displayName", "email", "id", "role"]);
     }
   });
 
@@ -101,40 +101,91 @@ describe("FR-10 staff accounts", () => {
     });
   });
 
-  describe("deactivate / activate", () => {
-    it("blocks login and an existing session, keeps the account's records, and can be undone", async () => {
+  describe("delete", () => {
+    // How many records name user 3 (staff2), and how many already have an empty staff column.
+    const countRecords = async () => {
+      const [r] = await dbQuery<Record<string, number>>(
+        `SELECT
+           (SELECT COUNT(*) FROM item) AS items,
+           (SELECT COUNT(*) FROM item WHERE registered_by = 3) AS registered,
+           (SELECT COUNT(*) FROM item WHERE returned_by = 3) AS returned,
+           (SELECT COUNT(*) FROM item_status_history WHERE changed_by = 3) AS history,
+           (SELECT COUNT(*) FROM item WHERE registered_by IS NULL) AS registeredNull,
+           (SELECT COUNT(*) FROM item WHERE status = 'Returned' AND returned_by IS NULL) AS returnedNull,
+           (SELECT COUNT(*) FROM item_status_history WHERE changed_by IS NULL) AS historyNull`,
+      );
+      return r;
+    };
+
+    it("deletes the account, ends its login, and keeps its records with the staff columns cleared", async () => {
       const admin = await api.login(SEED.admin);
       const session = await api.login(SEED.staff2);
+      const before = await countRecords();
+      assert.ok(before.registered > 0 && before.returned > 0 && before.history > 0, "the seed has records by user 3");
+      const publicList = await api.client().get("/api/items?centerId=2");
+      const accounts = (await admin.get("/api/staff")).body.length;
 
-      const off = await admin.post("/api/staff/3/deactivate");
-      assert.equal(off.status, 200);
-      assert.ok(off.body.deactivatedAt);
+      const res = await admin.delete("/api/staff/3");
+      assert.equal(res.status, 204);
 
       assert.equal((await session.get("/api/auth/me")).status, 401, "existing session stops working");
       const login = await api.client().post("/api/auth/login", { email: SEED.staff2, password: SEED.password });
-      assert.equal(login.status, 403);
-      assert.equal(login.body.error, "This account has been deactivated.");
-      const wrong = await api.client().post("/api/auth/login", { email: SEED.staff2, password: "wrong-password" });
-      assert.equal(wrong.status, 401, "a wrong password does not reveal the account state");
+      assert.equal(login.status, 401);
+      assert.equal(login.body.error, "Incorrect email or password.", "same answer as an unknown email");
+      assert.equal((await admin.get("/api/staff")).body.length, accounts - 1);
 
-      const [items] = await dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM item WHERE registered_by = 3");
-      assert.ok(items.n > 0, "items registered by the account remain");
+      const after = await countRecords();
+      assert.equal(after.items, before.items, "no item is deleted");
+      assert.equal(after.registered + after.returned + after.history, 0, "nothing names the deleted account");
+      assert.equal(after.registeredNull, before.registeredNull + before.registered);
+      assert.equal(after.returnedNull, before.returnedNull + before.returned);
+      assert.equal(after.historyNull, before.historyNull + before.history);
+      assert.deepEqual((await api.client().get("/api/items?centerId=2")).body, publicList.body, "items are still listed");
 
-      assert.equal((await admin.post("/api/staff/3/deactivate")).status, 409);
-      const on = await admin.post("/api/staff/3/activate");
-      assert.equal(on.status, 200);
-      assert.equal(on.body.deactivatedAt, null);
-      assert.equal((await admin.post("/api/staff/3/activate")).status, 409);
-      await api.login(SEED.staff2);
+      assert.equal((await admin.delete("/api/staff/3")).status, 404, "already deleted");
     });
 
-    it("cannot deactivate an administrator or an unknown account, and is for administrators only", async () => {
+    it("lets a new account reuse the email without taking over the old records", async () => {
       const admin = await api.login(SEED.admin);
-      assert.equal((await admin.post("/api/staff/1/deactivate")).status, 404);
-      assert.equal((await admin.post("/api/staff/999/deactivate")).status, 404);
+      const res = await admin.post("/api/staff", {
+        email: SEED.staff2,
+        password: "newpass123",
+        displayName: "New staff2",
+        centerId: 2,
+      });
+      assert.equal(res.status, 201);
+      assert.notEqual(res.body.id, 3, "ids are not reused");
+      const [r] = await dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM item WHERE registered_by = ?", [res.body.id]);
+      assert.equal(r.n, 0);
+    });
+
+    it("cannot delete an administrator or an unknown account, and is for administrators only", async () => {
+      const admin = await api.login(SEED.admin);
+      assert.equal((await admin.delete("/api/staff/1")).status, 404);
+      assert.equal((await admin.delete("/api/staff/999")).status, 404);
       const staff = await api.login(SEED.staff1);
-      assert.equal((await staff.post("/api/staff/3/deactivate")).status, 403);
-      assert.equal((await api.client().post("/api/staff/3/deactivate")).status, 401);
+      assert.equal((await staff.delete("/api/staff/4")).status, 403);
+      assert.equal((await api.client().delete("/api/staff/4")).status, 401);
+    });
+
+    it("the database still refuses new records without a staff user", async () => {
+      await assert.rejects(
+        dbQuery(
+          `INSERT INTO item (center_id, registered_by, name, category, found_date, found_location, description)
+           VALUES (1, NULL, 'x', 'Other', '2026-11-01', ST_GeomFromText('POINT(127.36 36.37)'), 'x')`,
+        ),
+        /registered_by is required/,
+      );
+      await assert.rejects(
+        dbQuery("INSERT INTO item_status_history (item_id, from_status, to_status, changed_by) VALUES (4, 'Available', 'Removed', NULL)"),
+        /changed_by is required/,
+      );
+      await assert.rejects(
+        dbQuery("UPDATE item SET status = 'Returned', return_date = NOW() WHERE item_id = 4"),
+        /returned_by is required/,
+      );
+      const [item] = await dbQuery<{ status: string }>("SELECT status FROM item WHERE item_id = 4");
+      assert.equal(item.status, "Available");
     });
   });
 });

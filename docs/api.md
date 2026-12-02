@@ -85,8 +85,7 @@ Express 서버(`server/`)가 제공하는 REST API 목록입니다. 프런트엔
 | 실패 | 메시지 |
 |------|--------|
 | 400 | `Enter a valid email address and password.` |
-| 401 | `Incorrect email or password.` (이메일이 없을 때와 비밀번호가 틀릴 때 같은 메시지) |
-| 403 | `This account has been deactivated.` 비밀번호가 맞을 때만 응답하므로, 비밀번호를 모르는 사람은 계정 상태를 알 수 없음 |
+| 401 | `Incorrect email or password.` (이메일이 없을 때, 삭제된 계정일 때, 비밀번호가 틀릴 때 같은 메시지) |
 
 ### `POST /api/auth/logout` — Public
 
@@ -94,7 +93,7 @@ Express 서버(`server/`)가 제공하는 REST API 목록입니다. 프런트엔
 
 ### `GET /api/auth/me` — Staff
 
-현재 로그인한 사용자 정보. 응답 형식은 로그인과 같습니다. 로그인하지 않았거나, 로그인한 뒤 계정이 비활성화됐으면 **401**.
+현재 로그인한 사용자 정보. 응답 형식은 로그인과 같습니다. 로그인하지 않았거나, 로그인한 뒤 계정이 삭제됐으면 **401**.
 
 - `role`: `"Staff"` 또는 `"Administrator"`
 - `centerId`: 직원의 배정 센터. 관리자는 `null`일 수 있습니다.
@@ -269,7 +268,7 @@ const item = await api("/items", { method: "POST", body: form }); // FormData일
 | 실패 | 경우 |
 |------|------|
 | 400 | 입력값 오류. 예: `name: String must contain at least 1 character(s)`, `foundDate: Found date cannot be in the future`, `foundDate: Invalid date`. 또는 이미지 거절: `image: Only JPG or PNG images are allowed.`, `image: Image must be 10 MB or smaller.` |
-| 401 | 로그인 안 함 |
+| 401 | 로그인 안 함, 또는 요청을 처리하는 도중 계정이 삭제됨: `Your account has been deleted. Log in with another account.` |
 | 403 | 관리자로 로그인함 (배정 센터 없음): `Only staff assigned to a center can register items.` |
 | 409 | 직원의 배정 센터가 삭제됨: `Your assigned center has been deleted. Ask an administrator to reassign you.` |
 
@@ -334,7 +333,7 @@ const item = await api(`/items/${id}/return`, { method: "POST" });
 
 | 실패 | 경우 |
 |------|------|
-| 401 | 로그인 안 함 |
+| 401 | 로그인 안 함, 또는 요청을 처리하는 도중 계정이 삭제됨: `Your account has been deleted. Log in with another account.` |
 | 403 | 직원이 다른 센터에 보관된 물품을 처리하려 함: `You can only change items stored at your center.` |
 | 404 | 해당 id의 물품이 없음, 또는 `:id`가 양의 정수가 아님: `Item not found.` |
 | 409 | 물품이 `Available`이 아님 (예: 이미 반환됨): `Only Available items can be marked Returned.` |
@@ -360,7 +359,7 @@ const item = await api(`/items/${id}/dispose`, { method: "POST" }); // 또는 `/
 
 | 실패 | 경우 |
 |------|------|
-| 401 | 로그인 안 함 |
+| 401 | 로그인 안 함, 또는 요청을 처리하는 도중 계정이 삭제됨: `Your account has been deleted. Log in with another account.` |
 | 403 | 직원이 다른 센터에 보관된 물품을 처리하려 함: `You can only change items stored at your center.` |
 | 404 | 해당 id의 물품이 없음, 또는 `:id`가 양의 정수가 아님: `Item not found.` |
 | 409 | 물품이 `Available`이 아님: `Only Available items can be marked Removed.` / `Only Available items can be marked Disposed.` |
@@ -373,10 +372,10 @@ const item = await api(`/items/${id}/dispose`, { method: "POST" }); // 또는 `/
 
 ### Staff 객체
 
-로그인 응답의 필드에 `deactivatedAt`이 추가된 모양입니다. 비밀번호 해시는 절대 포함되지 않습니다 (SRS 3.1).
+로그인 응답과 같은 필드입니다. 비밀번호 해시는 절대 포함되지 않습니다 (SRS 3.1).
 
 ```json
-{ "id": 2, "email": "kim@example.com", "displayName": "Kim Minsu", "role": "Staff", "centerId": 3, "deactivatedAt": null }
+{ "id": 2, "email": "kim@example.com", "displayName": "Kim Minsu", "role": "Staff", "centerId": 3 }
 ```
 
 | 필드 | 타입 | 규칙 |
@@ -387,11 +386,9 @@ const item = await api(`/items/${id}/dispose`, { method: "POST" }); // 또는 `/
 | `displayName` | string | 앞뒤 공백 제거 후 1~100자 |
 | `role` | `"Staff"` \| `"Administrator"` | **응답 전용.** 이 API로 만든 계정은 항상 `Staff` |
 | `centerId` | number \| null | 배정 센터. `Staff`는 필수이며 삭제되지 않은 센터여야 함. 관리자는 `null` |
-| `deactivatedAt` | string \| null | **응답 전용.** 활성 계정은 `null`, 비활성 계정은 비활성화된 시각 (`"YYYY-MM-DD HH:MM:SS"`, KST) |
 
 - 비밀번호 길이 규칙(8~72자)은 SRS에 정의되어 있지 않습니다. 최소값은 `create-admin` 스크립트와 맞췄고, 72는 bcrypt의 입력 한계입니다.
 - 관리자 계정은 이 API가 아니라 `npm run create-admin`으로 만듭니다 (README 참고).
-- 직원 계정은 삭제하지 않고 비활성화만 합니다(아래 참고). 물품과 상태 이력이 계속 그 계정을 참조하기 때문입니다.
 
 ### `GET /api/staff` — Admin
 
@@ -438,23 +435,22 @@ const item = await api(`/items/${id}/dispose`, { method: "POST" }); // 또는 `/
 | 401 / 403 | 로그인 안 함 / 관리자가 아님 |
 | 404 | 해당 id의 `Staff` 계정이 없음 (관리자 계정 포함), 또는 `:id`가 양의 정수가 아님 |
 
-### `POST /api/staff/:id/deactivate`, `POST /api/staff/:id/activate` — Admin
+### `DELETE /api/staff/:id` — Admin
 
-`Staff` 계정을 비활성화하거나 다시 활성화합니다. 요청 본문은 없습니다. 관리자 계정은 바꿀 수 없습니다 (404).
+`Staff` 계정을 삭제합니다. 요청 본문은 없습니다. 관리자 계정은 삭제할 수 없습니다 (404). 삭제는 되돌릴 수 없습니다.
 
-- 비활성 계정은 로그인할 수 없고(`POST /api/auth/login`이 403), 이미 로그인한 상태라면 다음 요청부터 로그인하지 않은 것으로 처리됩니다(401).
-- 계정 행은 남아 있으므로, 그 계정이 등록한 물품과 남긴 상태 이력은 그대로입니다. 비활성 계정도 `PUT /api/staff/:id`로 수정할 수 있고, 그 이메일로 새 계정을 만들 수는 없습니다.
-- `activate`는 비활성화를 되돌립니다. 기존 비밀번호로 다시 로그인할 수 있습니다.
-- 비활성화는 센터 삭제처럼 소프트 삭제입니다(`staff_user`의 `deactivated_at`). 이 칸은 SRS 3.3 표에는 없습니다. 다른 테이블이 직원 행을 참조하고 있어서 행을 지울 수 없기 때문에 추가했습니다.
+- 삭제된 계정은 로그인할 수 없고(`POST /api/auth/login`이 없는 이메일과 같은 401), 이미 로그인한 상태라면 다음 요청부터 로그인하지 않은 것으로 처리됩니다(401).
+- 그 계정이 남긴 물품과 상태 이력은 **그대로 남습니다.** DB의 `registered_by`, `returned_by`, `changed_by` 칸만 `NULL`이 되어(`ON DELETE SET NULL`), 누가 처리했는지는 더 이상 알 수 없습니다.
+- 그 직원이 바로 그때 물품을 등록하거나 상태를 바꾸는 중이면, 삭제는 그 요청이 끝날 때까지 기다립니다. 그래서 그 기록도 함께 남습니다.
+- 삭제 후 같은 이메일로 새 계정을 만들 수 있습니다. 새 계정은 새 `id`를 받으며, 예전 기록을 이어받지 않습니다.
 
 ```js
-const staff = await api(`/staff/${id}/deactivate`, { method: "POST" }); // 또는 `/staff/${id}/activate`
+await api(`/staff/${id}`, { method: "DELETE" });
 ```
 
-**200** + 변경된 `Staff` (`deactivatedAt`이 채워지거나 다시 `null`)
+**204** (본문 없음)
 
 | 실패 | 경우 |
 |------|------|
 | 401 / 403 | 로그인 안 함 / 관리자가 아님 |
-| 404 | 해당 id의 `Staff` 계정이 없음 (관리자 계정 포함), 또는 `:id`가 양의 정수가 아님: `Staff account not found.` |
-| 409 | 이미 그 상태임: `This staff account is already deactivated.` / `This staff account is already active.` |
+| 404 | 해당 id의 `Staff` 계정이 없음 (관리자 계정, 이미 삭제된 계정 포함), 또는 `:id`가 양의 정수가 아님: `Staff account not found.` |

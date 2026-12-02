@@ -40,6 +40,15 @@ export const SEED = {
   staff2: "staff2@lostfound.test", // user 3, center 2
 } as const;
 
+/**
+ * db/schema.sql wraps its triggers in DELIMITER $$ ... DELIMITER ; for the mysql command-line client (the
+ * Docker init script). DELIMITER is not SQL, so the server would reject it: remove those lines and turn the
+ * "$$" that ends each trigger back into ";". The server splits the statements itself (multipleStatements).
+ */
+function withoutDelimiters(sql: string): string {
+  return sql.replace(/^DELIMITER\s+\S+\s*$/gm, "").replace(/\$\$\s*$/gm, ";");
+}
+
 /** Drops and recreates the test database from db/schema.sql and db/seed.sql, and empties the upload folder. */
 export async function resetDatabase(): Promise<void> {
   const root = await mysql.createConnection({
@@ -57,7 +66,7 @@ export async function resetDatabase(): Promise<void> {
       await root.query(`GRANT ALL PRIVILEGES ON \`${TEST_DB}\`.* TO ?@?`, [APP_USER, APP_USER_HOST]);
     }
     await root.query(`USE \`${TEST_DB}\``);
-    await root.query(fs.readFileSync(path.join(DB_DIR, "schema.sql"), "utf8"));
+    await root.query(withoutDelimiters(fs.readFileSync(path.join(DB_DIR, "schema.sql"), "utf8")));
     await root.query(fs.readFileSync(path.join(DB_DIR, "seed.sql"), "utf8"));
   } finally {
     await root.end();

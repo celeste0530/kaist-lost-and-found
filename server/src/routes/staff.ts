@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { Router, type RequestHandler } from "express";
+import { Router } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { z } from "zod";
 import { pool } from "../db";
@@ -9,10 +9,8 @@ import { parseBody, parseId } from "../utils";
 const router = Router();
 
 // Never select password_hash here: these rows go straight into API responses (SRS 3.1).
-// deactivatedAt is null for an active account.
 const STAFF_SELECT = `
-  SELECT user_id AS id, email, display_name AS displayName, role, center_id AS centerId,
-         deactivated_at AS deactivatedAt
+  SELECT user_id AS id, email, display_name AS displayName, role, center_id AS centerId
   FROM staff_user`;
 
 // FR-10: a staff account needs an email, a password, a display name and exactly one center.
@@ -106,43 +104,26 @@ router.put("/:id", requireAdmin, async (req, res) => {
   res.json(rows[0]);
 });
 
-// FR-10: an administrator deactivates or reactivates a Staff account (administrator accounts: 404).
-// The row is never deleted because items and status history refer to it. A deactivated account
-// cannot log in, and an existing login stops working on its next request (see attachUser).
-const setDeactivated =
-  (deactivate: boolean): RequestHandler =>
-  async (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) {
-      res.status(404).json({ error: "Staff account not found." });
-      return;
-    }
+// FR-10: an administrator deletes a Staff account (administrator accounts: 404).
+// The row is really deleted. The items and status history the account wrote are kept; the database sets
+// their registered_by / returned_by / changed_by to NULL (ON DELETE SET NULL in db/schema.sql).
+// An existing login of the account stops working on its next request (attachUser finds no row), and its
+// email can be used for a new account. user_id values are never reused (AUTO_INCREMENT).
+router.delete("/:id", requireAdmin, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) {
+    res.status(404).json({ error: "Staff account not found." });
+    return;
+  }
 
-    // One statement: the current-state check and the change cannot be split by another request.
-    const [result] = await pool.query<ResultSetHeader>(
-      deactivate
-        ? "UPDATE staff_user SET deactivated_at = NOW() WHERE user_id = ? AND role = 'Staff' AND deactivated_at IS NULL"
-        : "UPDATE staff_user SET deactivated_at = NULL WHERE user_id = ? AND role = 'Staff' AND deactivated_at IS NOT NULL",
-      [id],
-    );
-
-    if (result.affectedRows === 0) {
-      // Nothing changed: either there is no such Staff account, or it is already in that state.
-      const [rows] = await pool.query<RowDataPacket[]>(`${STAFF_SELECT} WHERE user_id = ? AND role = 'Staff'`, [id]);
-      if (rows[0]) {
-        const error = deactivate ? "This staff account is already deactivated." : "This staff account is already active.";
-        res.status(409).json({ error });
-      } else {
-        res.status(404).json({ error: "Staff account not found." });
-      }
-      return;
-    }
-
-    const [rows] = await pool.query<RowDataPacket[]>(`${STAFF_SELECT} WHERE user_id = ?`, [id]);
-    res.json(rows[0]);
-  };
-
-router.post("/:id/deactivate", requireAdmin, setDeactivated(true));
-router.post("/:id/activate", requireAdmin, setDeactivated(false));
+  // If this staff member is registering or returning an item right now, the DELETE waits until that
+  // request has committed (it holds a lock on this row, see lockCurrentUser), so its record is kept too.
+  const [result] = await pool.query<ResultSetHeader>("DELETE FROM staff_user WHERE user_id = ? AND role = 'Staff'", [id]);
+  if (result.affectedRows === 0) {
+    res.status(404).json({ error: "Staff account not found." });
+    return;
+  }
+  res.status(204).end();
+});
 
 export default router;

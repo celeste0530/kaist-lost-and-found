@@ -132,7 +132,7 @@ npm run perf
 |FR-07|지도 탐색|구현됨|구현됨 (같은 위치의 물품은 번호 마커 하나로 묶고 팝업에 목록 표시)|
 |FR-08|반환 처리|구현됨 (Available 물품만, 반환일·처리자 기록, 직원은 자기 센터 물품, 관리자는 모든 센터 물품)|구현됨 (CenterInventory: 확인 창 후 처리)|
 |FR-09|삭제/폐기 처리|구현됨 (Available 물품만 Removed/Disposed로, 기록은 보존. 처리자·처리 시각은 상태 이력 테이블에 기록)|구현됨 (CenterInventory: Removed/Disposed 버튼)|
-|FR-10|관리자 관리|구현됨 (센터 관리(FR-02), 직원 계정 목록/생성/수정/비활성화, 관리자의 물품 수정(FR-04)·상태 변경(FR-08/09))|구현됨 (AdminPage: 직원 계정 생성/수정/비활성화, 전체 물품 관리)|
+|FR-10|관리자 관리|구현됨 (센터 관리(FR-02), 직원 계정 목록/생성/수정/삭제(물품·이력은 남기고 처리자 칸만 비움), 관리자의 물품 수정(FR-04)·상태 변경(FR-08/09))|구현됨 (AdminPage: 직원 계정 생성/수정/삭제, 전체 물품 관리)|
 
 자세한 매핑과 SRS 해석 메모는 [`docs/implementation-plan.md`](docs/implementation-plan.md)를, API 요청/응답 형식은 [`docs/api.en.md`](docs/api.en.md)(한국어 번역: [`docs/api.md`](docs/api.md))를 참고하세요.
 

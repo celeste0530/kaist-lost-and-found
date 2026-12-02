@@ -1,13 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import { CircleMarker, MapContainer, Popup, Tooltip } from "react-leaflet";
+import { useEffect, useState } from "react";
+import { CircleMarker, MapContainer, Popup } from "react-leaflet";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import BaseTiles from "../components/BaseTiles";
+import ItemMarkers from "../components/ItemMarkers";
 import type { Center, Item } from "../types";
 import { KAIST_CENTER } from "../util";
-
-// Items found at (almost) the same place share one marker. 4 decimals of latitude is about 11 m.
-const groupKey = (item: Item) => `${item.foundLat.toFixed(4)},${item.foundLng.toFixed(4)}`;
 
 // FR-07: Available items are drawn at their found location, centers in another color.
 // Several items at the same or nearby locations become one numbered marker whose popup lists every item,
@@ -25,15 +23,6 @@ export default function LostItemMap() {
       })
       .catch((e: Error) => setError(e.message));
   }, []);
-
-  const groups = useMemo(() => {
-    const byKey = new Map<string, Item[]>();
-    for (const item of items) {
-      const key = groupKey(item);
-      byKey.set(key, [...(byKey.get(key) ?? []), item]);
-    }
-    return [...byKey.entries()];
-  }, [items]);
 
   return (
     <section>
@@ -55,33 +44,7 @@ export default function LostItemMap() {
             </Popup>
           </CircleMarker>
         ))}
-        {groups.map(([key, group]) => (
-          <CircleMarker
-            key={key}
-            center={[group[0].foundLat, group[0].foundLng]}
-            radius={group.length > 1 ? 12 : 7}
-            pathOptions={{ color: "#d9480f", fillColor: "#d9480f", fillOpacity: group.length > 1 ? 0.85 : 0.4 }}
-          >
-            {group.length > 1 && (
-              <Tooltip permanent direction="center" className="marker-count">
-                {group.length}
-              </Tooltip>
-            )}
-            <Popup>
-              <ul className="popup-list">
-                {group.map((item) => (
-                  <li key={item.id}>
-                    <Link to={`/items/${item.id}`}>{item.name}</Link>
-                    <br />
-                    <span className="muted">
-                      {item.category} · stored at <Link to={`/centers/${item.centerId}`}>{item.centerName}</Link>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </Popup>
-          </CircleMarker>
-        ))}
+        <ItemMarkers items={items} />
       </MapContainer>
     </section>
   );

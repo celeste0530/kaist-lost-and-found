@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import AreaFilterMap from "../components/AreaFilterMap";
@@ -15,6 +15,12 @@ interface Filters {
 
 const EMPTY: Filters = { q: "", category: "", foundDateFrom: "", foundDateTo: "", centerId: "", bbox: "" };
 
+const toQuery = (filters: Partial<Filters>) => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+  return params.toString();
+};
+
 // FR-05: keyword search, filters (category, found date, found location, storage center) and the result list.
 // "/?centerId=3" opens the list already filtered by that center (used by the center details page).
 export default function LostItemList() {
@@ -24,7 +30,8 @@ export default function LostItemList() {
   const [form, setForm] = useState<Filters>({ ...EMPTY, centerId: centerParam });
   const [applied, setApplied] = useState<Filters>({ ...EMPTY, centerId: centerParam });
   const [centers, setCenters] = useState<Center[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
+  const [items, setItems] = useState<Item[]>([]); // the result list: every applied filter
+  const [mapItems, setMapItems] = useState<Item[]>([]); // the map markers: every applied filter except the area
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
@@ -37,20 +44,41 @@ export default function LostItemList() {
 
   // Arriving from another page with a different ?centerId= while this page is already open.
   useEffect(() => {
-    setForm((f) => ({ ...f, centerId: centerParam }));
-    setApplied((f) => ({ ...f, centerId: centerParam }));
+    // Returning the same object when nothing changed keeps React from re-running the search below
+    // (otherwise the list is requested twice every time the page opens).
+    setForm((f) => (f.centerId === centerParam ? f : { ...f, centerId: centerParam }));
+    setApplied((f) => (f.centerId === centerParam ? f : { ...f, centerId: centerParam }));
   }, [centerParam]);
 
   useEffect(() => {
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(applied)) if (value) params.set(key, value);
+    // The map shows where the matching items were found, including those outside the chosen area, so the
+    // visitor can see where to look. Without an area both lists are the same, so one request is enough.
+    const { bbox, ...withoutArea } = applied;
+    const forMap = api<Item[]>(`/items?${toQuery(withoutArea)}`);
+    const forList = bbox ? api<Item[]>(`/items?${toQuery(applied)}`) : forMap;
+
+    let stale = false; // an older search must not overwrite the result of a newer one
     setLoading(true);
     setError("");
-    api<Item[]>(`/items?${params}`)
-      .then(setItems)
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoading(false));
+    Promise.all([forMap, forList])
+      .then(([all, inArea]) => {
+        if (stale) return;
+        setMapItems(all);
+        setItems(inArea);
+      })
+      .catch((e: Error) => {
+        if (!stale) setError(e.message);
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
   }, [applied]);
+
+  // Items inside the applied area (null when no area is applied).
+  const inAreaIds = useMemo(() => (applied.bbox ? new Set(items.map((i) => i.id)) : null), [applied.bbox, items]);
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -119,7 +147,7 @@ export default function LostItemList() {
           </label>
         </div>
 
-        <AreaFilterMap value={form.bbox} onChange={(bbox) => set("bbox", bbox)} />
+        <AreaFilterMap value={form.bbox} onChange={(bbox) => set("bbox", bbox)} items={mapItems} activeIds={inAreaIds} />
 
         {formError && <p className="error" role="alert">{formError}</p>}
         <div className="row">

@@ -52,6 +52,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 .map-small { height: 300px; margin: 8px 0; }
 .marker-count { background: transparent; border: none; box-shadow: none; color: #fff; font-weight: 700; padding: 0; }
 .leaflet-tooltip.marker-count::before { display: none; }
+.marker-count.marker-count-faded { color: #555; }
 .popup-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
 
 /* minmax(0, 1fr): the column may shrink below the width of its widest child (file input, map), so forms never overflow a phone screen. */

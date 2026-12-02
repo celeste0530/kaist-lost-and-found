@@ -4,7 +4,7 @@ import { z } from "zod";
 import { CATEGORIES, ITEM_STATUSES } from "../constants";
 import { pool } from "../db";
 import { ACCOUNT_DELETED, lockCurrentUser, requireAuth } from "../middleware/auth";
-import { removeUpload, uploadImage } from "../middleware/upload";
+import { removeUpload, removeUploadOnError, uploadImage } from "../middleware/upload";
 import { parseBody, parseId } from "../utils";
 
 const router = Router();
@@ -140,132 +140,123 @@ router.get("/:id", async (req, res) => {
 
 // FR-03: a staff member registers a found item at their own center, with one optional JPG/PNG image.
 // Administrators have no assigned center and cannot register items. Storage center and status are set by the server.
-router.post("/", requireAuth, uploadImage, async (req, res) => {
-  // uploadImage has already saved the image (if one was sent). Delete it again unless the item
-  // is saved, so a rejected request leaves no orphan file behind (SRS 3.4.1).
+// uploadImage has already saved the image (if one was sent); removeUploadOnError deletes it again if the
+// request is rejected, before the error response is sent (SRS 3.4.1).
+router.post("/", requireAuth, uploadImage, removeUploadOnError, async (req, res) => {
   const file = req.file;
-  let saved = false;
+  const user = req.user!; // requireAuth has already rejected requests without a logged-in user
+  if (user.centerId === null) {
+    res.status(403).json({ error: "Only staff assigned to a center can register items." });
+    return;
+  }
+
+  const it = parseBody(itemCreateInput, req.body, res);
+  if (it === null) return;
+
+  // The item and its first status history row are saved together or not at all (3.4.1).
+  let itemId: number;
+  const conn = await pool.getConnection();
+  let committed = false;
   try {
-    const user = req.user!; // requireAuth has already rejected requests without a logged-in user
-    if (user.centerId === null) {
-      res.status(403).json({ error: "Only staff assigned to a center can register items." });
+    await conn.beginTransaction();
+    // FR-10: the account may have been deleted since this request started (lockCurrentUser).
+    if (!(await lockCurrentUser(conn, user.id))) {
+      res.status(401).json(ACCOUNT_DELETED);
       return;
     }
-
-    const it = parseBody(itemCreateInput, req.body, res);
-    if (it === null) return;
-
-    // The item and its first status history row are saved together or not at all (3.4.1).
-    let itemId: number;
-    const conn = await pool.getConnection();
-    let committed = false;
-    try {
-      await conn.beginTransaction();
-      // FR-10: the account may have been deleted since this request started (lockCurrentUser).
-      if (!(await lockCurrentUser(conn, user.id))) {
-        res.status(401).json(ACCOUNT_DELETED);
-        return;
-      }
-      // FR-02: a deleted center no longer takes new items, so insert only while the center is active.
-      const [result] = await conn.query<ResultSetHeader>(
-        `INSERT INTO item (center_id, registered_by, name, category, found_date, found_location, description, image, status)
-         SELECT center_id, ?, ?, ?, ?, POINT(?, ?), ?, ?, 'Available'
-         FROM center WHERE center_id = ? AND deleted_at IS NULL`,
-        [
-          user.id, it.name, it.category, it.foundDate, it.foundLng, it.foundLat, it.description,
-          file?.filename ?? null, user.centerId,
-        ],
-      );
-      if (result.affectedRows === 0) {
-        res.status(409).json({ error: "Your assigned center has been deleted. Ask an administrator to reassign you." });
-        return;
-      }
-      itemId = result.insertId;
-      // changed_at = registration_date, so both show the same time.
-      await conn.query(
-        `INSERT INTO item_status_history (item_id, from_status, to_status, changed_by, changed_at)
-         SELECT item_id, NULL, 'Available', registered_by, registration_date FROM item WHERE item_id = ?`,
-        [itemId],
-      );
-      await conn.commit();
-      committed = true;
-      saved = true;
-    } finally {
-      if (!committed) await conn.rollback();
-      conn.release();
+    // FR-02: a deleted center no longer takes new items, so insert only while the center is active.
+    const [result] = await conn.query<ResultSetHeader>(
+      `INSERT INTO item (center_id, registered_by, name, category, found_date, found_location, description, image, status)
+       SELECT center_id, ?, ?, ?, ?, POINT(?, ?), ?, ?, 'Available'
+       FROM center WHERE center_id = ? AND deleted_at IS NULL`,
+      [
+        user.id, it.name, it.category, it.foundDate, it.foundLng, it.foundLat, it.description,
+        file?.filename ?? null, user.centerId,
+      ],
+    );
+    if (result.affectedRows === 0) {
+      res.status(409).json({ error: "Your assigned center has been deleted. Ask an administrator to reassign you." });
+      return;
     }
-
-    const [rows] = await pool.query<RowDataPacket[]>(`${ITEM_SELECT} WHERE i.item_id = ?`, [itemId]);
-    res.status(201).json(rows[0]);
+    itemId = result.insertId;
+    // changed_at = registration_date, so both show the same time.
+    await conn.query(
+      `INSERT INTO item_status_history (item_id, from_status, to_status, changed_by, changed_at)
+       SELECT item_id, NULL, 'Available', registered_by, registration_date FROM item WHERE item_id = ?`,
+      [itemId],
+    );
+    await conn.commit();
+    committed = true;
+    res.locals.keepUpload = true; // the item now uses the image
   } finally {
-    if (file && !saved) await removeUpload(file.filename);
+    if (!committed) await conn.rollback();
+    conn.release();
   }
+
+  const [rows] = await pool.query<RowDataPacket[]>(`${ITEM_SELECT} WHERE i.item_id = ?`, [itemId]);
+  res.status(201).json(rows[0]);
 });
 
 // FR-04 / FR-10: edit an Available item. Staff can edit items stored at their own center;
 // administrators can edit items at any center. Returned, Removed and Disposed items cannot be edited.
 // The storage center and the status are not changed here.
-router.put("/:id", requireAuth, uploadImage, async (req, res) => {
+// A new image that comes with a rejected edit is deleted before the error response (removeUploadOnError).
+router.put("/:id", requireAuth, uploadImage, removeUploadOnError, async (req, res) => {
   const file = req.file;
-  let saved = false;
+  const id = parseId(req.params.id);
+  if (!id) {
+    res.status(404).json({ error: "Item not found." });
+    return;
+  }
+  const it = parseBody(itemUpdateInput, req.body, res);
+  if (it === null) return;
+  const user = req.user!; // requireAuth has already rejected requests without a logged-in user
+
+  let oldImage: string | null = null;
+  const conn = await pool.getConnection();
+  let committed = false;
   try {
-    const id = parseId(req.params.id);
-    if (!id) {
+    await conn.beginTransaction();
+    // FOR UPDATE locks the row until commit, so the checks below still hold when the UPDATE runs
+    // (nobody can mark the item Returned or move it in between).
+    const [rows] = await conn.query<RowDataPacket[]>(
+      "SELECT center_id, status, image FROM item WHERE item_id = ? FOR UPDATE",
+      [id],
+    );
+    const item = rows[0];
+    if (!item) {
       res.status(404).json({ error: "Item not found." });
       return;
     }
-    const it = parseBody(itemUpdateInput, req.body, res);
-    if (it === null) return;
-    const user = req.user!; // requireAuth has already rejected requests without a logged-in user
-
-    let oldImage: string | null = null;
-    const conn = await pool.getConnection();
-    let committed = false;
-    try {
-      await conn.beginTransaction();
-      // FOR UPDATE locks the row until commit, so the checks below still hold when the UPDATE runs
-      // (nobody can mark the item Returned or move it in between).
-      const [rows] = await conn.query<RowDataPacket[]>(
-        "SELECT center_id, status, image FROM item WHERE item_id = ? FOR UPDATE",
-        [id],
-      );
-      const item = rows[0];
-      if (!item) {
-        res.status(404).json({ error: "Item not found." });
-        return;
-      }
-      if (user.role !== "Administrator" && item.center_id !== user.centerId) {
-        res.status(403).json({ error: "You can only edit items stored at your center." });
-        return;
-      }
-      if (item.status !== "Available") {
-        res.status(409).json({ error: "Only Available items can be edited." });
-        return;
-      }
-
-      const newImage: string | null = file ? file.filename : it.removeImage ? null : item.image;
-      await conn.query(
-        `UPDATE item
-         SET name = ?, category = ?, found_date = ?, found_location = POINT(?, ?), description = ?, image = ?
-         WHERE item_id = ?`,
-        [it.name, it.category, it.foundDate, it.foundLng, it.foundLat, it.description, newImage, id],
-      );
-      await conn.commit();
-      committed = true;
-      saved = true;
-      if (item.image && item.image !== newImage) oldImage = item.image;
-    } finally {
-      if (!committed) await conn.rollback();
-      conn.release();
+    if (user.role !== "Administrator" && item.center_id !== user.centerId) {
+      res.status(403).json({ error: "You can only edit items stored at your center." });
+      return;
+    }
+    if (item.status !== "Available") {
+      res.status(409).json({ error: "Only Available items can be edited." });
+      return;
     }
 
-    if (oldImage) await removeUpload(oldImage); // replaced or removed: the old file is no longer used
-
-    const [rows] = await pool.query<RowDataPacket[]>(`${ITEM_SELECT} WHERE i.item_id = ?`, [id]);
-    res.json(rows[0]);
+    const newImage: string | null = file ? file.filename : it.removeImage ? null : item.image;
+    await conn.query(
+      `UPDATE item
+       SET name = ?, category = ?, found_date = ?, found_location = POINT(?, ?), description = ?, image = ?
+       WHERE item_id = ?`,
+      [it.name, it.category, it.foundDate, it.foundLng, it.foundLat, it.description, newImage, id],
+    );
+    await conn.commit();
+    committed = true;
+    res.locals.keepUpload = true; // the item now uses the new image
+    if (item.image && item.image !== newImage) oldImage = item.image;
   } finally {
-    if (file && !saved) await removeUpload(file.filename);
+    if (!committed) await conn.rollback();
+    conn.release();
   }
+
+  if (oldImage) await removeUpload(oldImage); // replaced or removed: the old file is no longer used
+
+  const [rows] = await pool.query<RowDataPacket[]>(`${ITEM_SELECT} WHERE i.item_id = ?`, [id]);
+  res.json(rows[0]);
 });
 
 type ClosedStatus = "Returned" | "Removed" | "Disposed";

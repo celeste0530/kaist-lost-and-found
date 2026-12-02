@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { RequestHandler } from "express";
 import multer from "multer";
 import { config } from "../config";
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES } from "../constants";
@@ -29,7 +30,30 @@ export const uploadImage = multer({
   },
 }).single("image");
 
-/** Deletes an uploaded file, e.g. when the request that uploaded it is rejected (SRS 3.4.1). */
+/** Deletes an uploaded file, e.g. an image that was replaced or removed from an item. */
 export async function removeUpload(fileName: string): Promise<void> {
   await fs.promises.rm(path.join(config.uploadDir, fileName), { force: true });
 }
+
+/**
+ * Use right after uploadImage. A rejected request must leave no uploaded file behind (SRS 3.4.1), and the
+ * file must already be gone when the client gets the error: deleting it after the response would let the
+ * client see it for a moment. So any error response (status 400 or more, including the error handler's
+ * 500) first deletes the uploaded file and only then is sent.
+ * The route sets res.locals.keepUpload = true once the item that uses the file is committed, so a later
+ * error (e.g. while reading the saved item back) does not delete a file that is in use.
+ */
+export const removeUploadOnError: RequestHandler = (req, res, next) => {
+  const file = req.file;
+  if (file) {
+    const sendJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.statusCode < 400 || res.locals.keepUpload) return sendJson(body);
+      removeUpload(file.filename)
+        .catch((err: unknown) => console.error("Could not delete a rejected upload:", err))
+        .finally(() => sendJson(body));
+      return res;
+    }) as typeof res.json;
+  }
+  next();
+};

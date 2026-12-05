@@ -1,0 +1,21 @@
+# Web server for the deployed site. Caddy gets and renews the HTTPS certificate by itself
+# and sends http:// visitors to https://. deploy.sh copies this file to /etc/caddy/Caddyfile.
+kaist-lostfound.duckdns.org {
+	encode gzip
+
+	# API and uploaded images: handled by the Express server.
+	handle /api/* {
+		reverse_proxy localhost:4000
+	}
+	handle /uploads/* {
+		reverse_proxy localhost:4000
+	}
+
+	# Everything else: the built React app. Unknown paths (e.g. /map, /items/3) get index.html,
+	# so reloading a page inside the app still works.
+	handle {
+		root * /var/www/lostfound
+		try_files {path} /index.html
+		file_server
+	}
+}

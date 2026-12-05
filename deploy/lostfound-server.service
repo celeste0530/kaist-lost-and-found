@@ -1,0 +1,17 @@
+# Keeps the Express server running on the deployed server, and starts it again after a crash or reboot.
+# deploy.sh copies this file to /etc/systemd/system/. Log: journalctl -u lostfound-server -f
+[Unit]
+Description=KAIST Lost and Found API server
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/kaist-lost-and-found/server
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

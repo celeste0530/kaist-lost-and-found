@@ -82,6 +82,28 @@ npm run dev                                                 # http://localhost:5
 * 시드 없이 직접 데이터를 넣으려면: 관리자 계정으로 센터(`POST /api/centers`)와 직원 계정(`POST /api/staff`)을 만든 뒤, 직원 계정으로 로그인해 물품(`POST /api/items`)을 등록합니다. 요청 형식은 [API 명세](docs/api.en.md)를 참고하세요.
 * 업로드된 이미지는 `server/uploads/`에 저장됩니다(git에는 올라가지 않음).
 
+### 배포 (운영 서버)
+
+배포된 사이트: https://kaist-lostfound.duckdns.org (Oracle Cloud VM, Ubuntu 24.04)
+
+```
+브라우저 ──HTTPS──> Caddy ─┬─ /api, /uploads → Express (localhost:4000, systemd 서비스)
+                           └─ 그 외         → /var/www/lostfound (client 빌드 결과)
+                                  Express → MySQL (Docker, localhost:3306)
+```
+
+|파일|역할|
+|-|-|
+|[`deploy/deploy.sh`](deploy/deploy.sh)|최신 코드 받기 → DB 실행 → 서버·클라이언트 빌드 → 게시 → 재시작|
+|[`deploy/Caddyfile`](deploy/Caddyfile)|HTTPS(인증서 자동 발급·갱신), 경로별 연결|
+|[`deploy/lostfound-server.service`](deploy/lostfound-server.service)|Express 서버 상시 실행(오류·재부팅 후 자동 재시작)|
+|[`docker-compose.prod.yml`](docker-compose.prod.yml)|운영 DB. 외부에서 접속 불가, 비밀번호는 `server/.env`에서 읽음, 시드 미포함|
+
+* **코드 반영**: main에 푸시한 뒤 서버에 SSH로 접속해 `bash ~/kaist-lost-and-found/deploy/deploy.sh`를 실행합니다. 서버 접속이 필요하면 본인의 SSH **공개 키**를 서버 관리자에게 전달하세요(비밀 키는 공유하지 않음).
+* **서버 설정**: `server/.env`(git에 올리지 않음)에 `NODE_ENV=production`, 랜덤 `JWT_SECRET`, DB 비밀번호, `DB_ROOT_PASSWORD`, `CLIENT_ORIGIN=https://kaist-lostfound.duckdns.org`가 들어 있습니다.
+* **로그**: `journalctl -u lostfound-server -f` (서버), `sudo journalctl -u caddy -f` (웹 서버)
+* **스키마 변경**: `db/schema.sql`은 DB를 처음 만들 때만 적용됩니다. 운영 DB에 이미 데이터가 있으면 바뀐 부분을 SQL로 직접 반영해야 합니다(`docker-compose.prod.yml`을 `down -v` 하면 운영 데이터가 모두 지워짐).
+
 ### 테스트
 
 서버 API를 실제 HTTP 요청으로 확인하는 자동 테스트입니다(SRS 3.7.2 테스트 케이스 10개 포함). MySQL 8 서버가 실행 중이어야 합니다. 기본값은 이 저장소의 Docker MySQL에 맞춰져 있어서, Docker를 쓰면 설정 없이 바로 실행됩니다.

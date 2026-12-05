@@ -1,0 +1,27 @@
+# Production database for the deployed server (see "배포" in README.md).
+# Run from the repository root:  docker compose -f docker-compose.prod.yml --env-file server/.env up -d
+# Passwords come from server/.env; nothing secret is written in this file.
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in server/.env}
+      MYSQL_DATABASE: ${DB_NAME:?set DB_NAME in server/.env}
+      MYSQL_USER: ${DB_USER:?set DB_USER in server/.env}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in server/.env}
+    # Reachable only from the server itself, never from the internet.
+    ports:
+      - "127.0.0.1:3306:3306"
+    # Same character set and time zone (KST) as development. The last three options keep memory use low
+    # enough for a small (1 GB) server.
+    command: >-
+      --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+09:00
+      --performance-schema=OFF --innodb-buffer-pool-size=128M --max-connections=50
+    volumes:
+      - db-data:/var/lib/mysql
+      # Applied only when the volume is created for the first time. Sample data (db/seed.sql) is not loaded.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+volumes:
+  db-data:

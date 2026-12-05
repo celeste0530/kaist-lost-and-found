@@ -1,14 +1,23 @@
 // Creates the first administrator account (SRS 2.2.1: an administrator must exist after setup).
 // Usage: npm run create-admin -- <email> <password> [displayName]
 import bcrypt from "bcryptjs";
+import { z } from "zod";
 import { pool } from "../db";
 
-const [email, password, displayName = "Administrator"] = process.argv.slice(2);
+const [rawEmail, password, displayName = "Administrator"] = process.argv.slice(2);
 
-if (!email || !password) {
+if (!rawEmail || !password) {
   console.error("Usage: npm run create-admin -- <email> <password> [displayName]");
   process.exit(1);
 }
+// Same email rule as staff accounts created by an administrator (routes/staff.ts). The login form only
+// accepts a valid email address, so an account with anything else could never log in.
+const parsedEmail = z.string().trim().email().max(255).safeParse(rawEmail);
+if (!parsedEmail.success) {
+  console.error(`Not a valid email address: ${rawEmail}`);
+  process.exit(1);
+}
+const email = parsedEmail.data;
 if (password.length < 8) {
   console.error("Password must be at least 8 characters.");
   process.exit(1);
